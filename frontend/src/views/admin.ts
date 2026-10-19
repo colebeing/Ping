@@ -469,7 +469,10 @@ function renderSheetSyncSection(
 export async function renderAdmin(root: HTMLElement): Promise<void> {
   root.innerHTML = `<h2>Admin</h2><div class="card">Loading…</div>`;
   try {
-    const config = await api.getAdminConfig();
+    // Analytics is only a prioritization aid here — a failure (it scans every user) must never block
+    // editing questions, so it degrades to "no counts shown" instead of the admin error state.
+    const [config, analytics] = await Promise.all([api.getAdminConfig(), api.getAnalytics().catch(() => null)]);
+    const answersByPath = new Map<string, number>((analytics?.questionPaths ?? []).map((qp) => [JSON.stringify(qp.path), qp.totalAnswers]));
     root.innerHTML = "";
 
     const heading = document.createElement("h2");
@@ -480,6 +483,8 @@ export async function renderAdmin(root: HTMLElement): Promise<void> {
     intro.className = "muted";
     intro.textContent = "Edits apply immediately on save — no redeploy needed. This is the canonical place to edit question content.";
     root.appendChild(intro);
+
+    if (analytics) root.appendChild(renderCategoryAnswerTotals(analytics.categoryTotals));
 
     const mapCard = document.createElement("div");
     root.appendChild(mapCard);
@@ -546,7 +551,9 @@ export async function renderAdmin(root: HTMLElement): Promise<void> {
     };
     const renderBoth = () => {
       mapCard.innerHTML = "";
-      mapCard.appendChild(renderQuestionMap(config.questionRoot, config.gapWarnings ?? [], navigateFromMap, mapExpanded, toggleMap, addInvite));
+      mapCard.appendChild(
+        renderQuestionMap(config.questionRoot, config.gapWarnings ?? [], navigateFromMap, mapExpanded, toggleMap, addInvite, analytics ? answersByPath : null),
+      );
       treeCard.innerHTML = "";
       treeCard.appendChild(renderNodeEditor(config.questionRoot, currentPath, navigate, addInvite));
     };
@@ -657,6 +664,32 @@ function gapWarningTooltip(warnings: GapWarning[]): string {
     .join("\n");
 }
 
+/** All-time answers per category across every user, most-answered first — so an admin deciding which
+ * category's questions to write next can see where the real volume is. Yes/no shown as plain counts
+ * (not a bar chart) to keep this a quick read on a page that's mostly for editing. */
+function renderCategoryAnswerTotals(totals: Record<Category, { yes: number; no: number }>): HTMLElement {
+  const card = document.createElement("div");
+  card.className = "card";
+  const h = document.createElement("h3");
+  h.textContent = "Answers by category";
+  card.appendChild(h);
+
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent = "All-time, across every user and question — to help decide which category needs questions next.";
+  card.appendChild(note);
+
+  const rows = CATEGORY_ORDER.map((cat) => ({ cat, yes: totals[cat]?.yes ?? 0, no: totals[cat]?.no ?? 0 })).sort(
+    (a, b) => b.yes + b.no - (a.yes + a.no),
+  );
+  for (const { cat, yes, no } of rows) {
+    const p = document.createElement("p");
+    p.textContent = `${CATEGORY_LABEL[cat]}: ${yes + no} (${yes} yes · ${no} no)`;
+    card.appendChild(p);
+  }
+  return card;
+}
+
 function renderQuestionMap(
   root: QuestionRoot,
   gapWarnings: GapWarning[],
@@ -664,6 +697,7 @@ function renderQuestionMap(
   expanded: boolean,
   onToggle: () => void,
   addInvite: AddInvite,
+  answersByPath: Map<string, number> | null,
 ): HTMLElement {
   const card = document.createElement("div");
   card.className = "card";
@@ -704,7 +738,7 @@ function renderQuestionMap(
 
   const thead = document.createElement("thead");
   const groupRow = document.createElement("tr");
-  groupRow.innerHTML = `<th rowspan="2">Path</th><th rowspan="2">Label</th><th rowspan="2">Question</th><th colspan="5">Yes-path</th><th colspan="5">No-path</th>`;
+  groupRow.innerHTML = `<th rowspan="2">Path</th><th rowspan="2">Label</th><th rowspan="2">Question</th>${answersByPath ? `<th rowspan="2">Answers</th>` : ""}<th colspan="5">Yes-path</th><th colspan="5">No-path</th>`;
   const labelRow = document.createElement("tr");
   const slotLabels = [...CATEGORY_ORDER.map((c) => CATEGORY_LABEL[c]), "Mixed"];
   labelRow.innerHTML = [...slotLabels, ...slotLabels].map((label) => `<th>${label}</th>`).join("");
@@ -733,6 +767,12 @@ function renderQuestionMap(
     qCell.className = "map-question";
     qCell.textContent = row.questionPreview || "(no question text yet)";
     tr.appendChild(qCell);
+
+    if (answersByPath) {
+      const answersCell = document.createElement("td");
+      answersCell.textContent = String(answersByPath.get(JSON.stringify(row.path)) ?? 0);
+      tr.appendChild(answersCell);
+    }
 
     const children = row.path.length === 0 ? root.children : resolveNode(root, row.path)!.children;
     for (const slot of SLOTS) {
@@ -830,6 +870,12 @@ function renderNodeEditor(root: QuestionRoot, path: EscalationPath, navigate: (p
     h.textContent = `Swap invite: ${dynamicStepLabel(path[path.length - 1], labelYes, labelNo)}`;
   }
   card.appendChild(h);
+
+  // The same free-text nickname as the Sheet's "Label" column (also shown in the map) — optional, just
+  // for telling questions apart at a glance. Editable on a reference too, since its label is its own.
+  const labelTarget = path.length === 0 ? root : node!;
+  card.appendChild(fieldLabel("Nickname (optional) — shown in the question map and analytics"));
+  card.appendChild(textInput(labelTarget.label ?? "", (v) => (labelTarget.label = v.trim() || undefined), "e.g. Gratitude check"));
 
   // A reference (see EscalationNode.ref) has no content of its own to edit — everything here comes
   // from whatever it points to, so show that instead of the normal editable form, which would just be
