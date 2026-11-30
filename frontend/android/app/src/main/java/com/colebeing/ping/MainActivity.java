@@ -1,5 +1,7 @@
 package com.colebeing.ping;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.util.Log;
 import com.getcapacitor.BridgeActivity;
@@ -32,7 +34,19 @@ public class MainActivity extends BridgeActivity {
      * install outside enterprise MDM), but nothing further needs to be built here for that.
      */
     private void checkForUpdate() {
-        FirebaseAppDistribution.getInstance()
+        FirebaseAppDistribution appDistribution = FirebaseAppDistribution.getInstance();
+        SharedPreferences prefs = getSharedPreferences("ping_update_check", Context.MODE_PRIVATE);
+        // updateIfNewReleaseAvailable() shows the "opt in to testing" sign-in prompt whenever the
+        // tester isn't signed in — and this runs on every launch and resume, so a tester who dismisses
+        // it (or whose sign-in doesn't stick) got re-asked forever. Once signed in it's silent, so
+        // check every time; until then, ask at most once per install.
+        if (!appDistribution.isTesterSignedIn()) {
+            if (prefs.getBoolean("signInPrompted", false)) {
+                return;
+            }
+            prefs.edit().putBoolean("signInPrompted", true).apply();
+        }
+        appDistribution
             .updateIfNewReleaseAvailable()
             .addOnFailureListener(e -> Log.w(TAG, "App Distribution update check failed", e));
     }
