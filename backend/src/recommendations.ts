@@ -177,23 +177,28 @@ export function detectStreaks(
 
   const { categoryCount, generalCount, categoryThreshold, generalThreshold } = computeStreakCounts(state, thresholds, justAnswered);
 
-  let runCategory: Category | null = null;
-  let step: EscalationStep;
-  if (categoryCount >= categoryThreshold) {
-    runCategory = justAnswered.category;
-    step = { valence, category: justAnswered.category };
-  } else if (generalCount >= generalThreshold) {
-    step = { valence, category: null };
-  } else {
-    return newRecs;
-  }
+  // Both thresholds can be met at once (counts only grow), so the category slot is tried first and the
+  // general one is the fallback when the category slot isn't authored/finished — otherwise a long-running
+  // mixed streak would be shadowed forever by an empty category slot.
+  const candidates: EscalationStep[] = [];
+  if (categoryCount >= categoryThreshold) candidates.push({ valence, category: justAnswered.category });
+  if (generalCount >= generalThreshold) candidates.push({ valence, category: null });
 
-  const slot = step.category === null ? (step.valence === "yes" ? children.generalYes : children.generalNo) : children[step.valence][step.category];
-  if (!slot) return newRecs; // nothing authored at this slot — no swap invite offered, no error
-  // The slot itself might be a reference (see EscalationNode.ref) — its own fields are blank, so the
-  // nudge's content has to come from whatever it actually points to, not the empty shell.
-  const child = derefNode(root, slot);
-  if (!child || isUnfinishedNode(child)) return newRecs;
+  let step: EscalationStep | null = null;
+  let child: ReturnType<typeof derefNode> = null;
+  for (const candidate of candidates) {
+    const slot = candidate.category === null ? (valence === "yes" ? children.generalYes : children.generalNo) : children[valence][candidate.category];
+    if (!slot) continue; // nothing authored at this slot — try the next candidate, else no invite and no error
+    // The slot itself might be a reference (see EscalationNode.ref) — its own fields are blank, so the
+    // nudge's content has to come from whatever it actually points to, not the empty shell.
+    const resolved = derefNode(root, slot);
+    if (!resolved || isUnfinishedNode(resolved)) continue;
+    step = candidate;
+    child = resolved;
+    break;
+  }
+  if (!step || !child) return newRecs;
+  const runCategory: Category | null = step.category;
 
   const candidatePath = [...currentPath, step];
 

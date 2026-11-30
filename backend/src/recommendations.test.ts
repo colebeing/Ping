@@ -214,6 +214,19 @@ describe("detectStreaks", () => {
   });
 });
 
+describe("detectStreaks fallback", () => {
+  it("falls back to the general slot when the category slot is unauthored and both thresholds are met", () => {
+    const state = defaultState();
+    const cats = ["environment", "people", "impact", "capacity"] as const;
+    for (let i = 0; i < 100; i++) state.answers.push(answer({ date: `d${i}`, answer: "no", category: cats[i % 4], timestamp: new Date(2024, 0, 1, 0, i).toISOString() }));
+    const last = state.answers[99];
+    const root = rootWith({ generalNo: makeNode({ label: "mixed-no" }) });
+    const recs = detectStreaks(state, THRESHOLDS, root, { block: "q1", answer: "no", category: last.category!, timestamp: last.timestamp });
+    expect(recs).toHaveLength(1);
+    expect(recs[0].category).toBeNull();
+  });
+});
+
 describe("checkGapWarning", () => {
   function stateWithAnswers(answers: AnswerRecord[]): UserState {
     return { ...defaultState(), answers };
